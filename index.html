@@ -40,13 +40,6 @@ input[type=file]{max-width:100%}
 <label>Length<select id="len"><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="1.5">1.5 s</option></select></label>
 <label>Shape<select id="shape"><option value="1280x720">Landscape 16:9</option><option value="720x1280">Vertical 9:16</option><option value="1080x1080">Square 1:1</option></select></label>
 </div>
-<section><h2>Audio</h2>
-<div class="row"><label class="pick">Add or replace audio<input id="music" type="file" accept="audio/*"></label><button id="nomusic">Remove audio</button></div>
-<p id="mname">No extra audio.</p>
-<div class="row"><label>Video sound<select id="mode"><option value="0">Replace with my audio</option><option value="1">Keep and mix</option></select></label>
-<label>Audio volume<input id="vol" type="range" min="0" max="1" step="0.05" value="1"></label>
-<label>Repeat if short<select id="loop"><option value="">No</option><option value="1">Yes</option></select></label></div>
-</section>
 <section><h2>Voice language</h2>
 <div class="row"><label>Spoken language in new video<select id="lang"><option value="">Original voice</option><option>Sinhala</option><option>Tamil</option><option>English</option><option>German</option><option>Hindi</option><option>Arabic</option><option>French</option></select></label>
 <label>Gemini API key<input id="key" type="password" autocomplete="off"></label><button id="dub">Create voice</button></div>
@@ -117,11 +110,6 @@ function speak(c){
   n.playbackRate.value=Math.min(1.25,Math.max(1,d.buf.duration/(d.seconds-1)));
   n.connect(ac.destination);n.connect(dest);n.start();playing.push(n);
 }
-let music=null;
-function dropMusic(){if(music){music.a.pause();music.gain?.disconnect();music=null}$('mname').textContent='No extra audio.'}
-$('music').onchange=e=>{const f=e.target.files[0];if(!f)return;dropMusic();music={a:new Audio(URL.createObjectURL(f))};$('mname').textContent='Using: '+f.name;e.target.value=''};
-$('nomusic').onclick=dropMusic;
-$('vol').oninput=()=>{if(music?.gain)music.gain.gain.value=+$('vol').value};
 function list(){
   $('list').replaceChildren(...clips.map((c,i)=>{
     const li=document.createElement('li'),s=document.createElement('span');
@@ -164,18 +152,9 @@ async function run(record){
   if(lang&&clips.some(c=>!c.dubs?.[lang]))return say('Press Create voice first.');
   ac=ac||new AudioContext();dest=dest||ac.createMediaStreamDestination();ac.resume();
   if(!window.vbus){window.vbus=ac.createGain();vbus.connect(ac.destination);vbus.connect(dest)}
-  vbus.gain.value=lang?0:music?+$('mode').value:1;
-  if(music){
-    if(!music.gain){music.gain=ac.createGain();ac.createMediaElementSource(music.a).connect(music.gain);music.gain.connect(ac.destination);music.gain.connect(dest)}
-    music.gain.gain.value=+$('vol').value;music.a.loop=!!$('loop').value;
-    music.a.play().then(()=>{if(!running)music.a.pause()}).catch(()=>{});music.a.pause();music.a.currentTime=0;
-  }
-  for(const c of clips){
-    if(!c.gain){c.gain=ac.createGain();ac.createMediaElementSource(c.v).connect(c.gain);c.gain.connect(vbus)}
-    c.gain.gain.value=0;c.v.play().then(()=>{if(!running){c.v.pause()}}).catch(()=>{});c.v.pause();c.v.currentTime=0;
-  }
+  vbus.gain.value=lang?0:1;
   running=true;cancel=false;list();
-  ['prev','make','files','shape','fx','len','music','nomusic','mode','loop','lang','dub'].forEach(i=>$(i).disabled=true);$('stop').disabled=false;
+  ['prev','make','files','shape','fx','len','lang','dub'].forEach(i=>$(i).disabled=true);$('stop').disabled=false;
   let rec,chunks=[];
   try{
     await Promise.all(clips.map(c=>c.v.readyState>=2?0:new Promise((ok,no)=>{c.v.addEventListener('loadeddata',ok,{once:true});c.v.addEventListener('error',no,{once:true});c.v.load()})));
@@ -187,7 +166,7 @@ async function run(record){
       rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
     }
     say(record?'Exporting in real time. Keep this tab open and visible.':'Previewing.');
-    clips[0].gain.gain.value=1;await clips[0].v.play();if(music)await music.a.play();speak(clips[0]);rec?.start(1000);
+    clips[0].gain.gain.value=1;await clips[0].v.play();speak(clips[0]);rec?.start(1000);
     const styles=['fade','slide','wipe','zoom','black'];
     for(let i=0;i<clips.length&&!cancel;i++){
       const A=clips[i],B=clips[i+1],d=Math.min(+$('len').value,A.v.duration/3,B?B.v.duration/3:9);
@@ -216,8 +195,8 @@ async function run(record){
     }
     say(cancel?'Stopped.':record?'Done. Check the video below, then download it.':'Preview finished.');
   }catch(e){say('Could not play these videos. Try MP4 files, then press the button again.');if(rec&&rec.state!=='inactive')rec.stop()}
-  clips.forEach(c=>c.v.pause());music?.a.pause();playing.forEach(n=>n.stop());playing=[];running=false;list();
-  ['prev','make','files','shape','fx','len','music','nomusic','mode','loop','lang','dub'].forEach(i=>$(i).disabled=false);$('stop').disabled=true;
+  clips.forEach(c=>c.v.pause());playing.forEach(n=>n.stop());playing=[];running=false;list();
+  ['prev','make','files','shape','fx','len','lang','dub'].forEach(i=>$(i).disabled=false);$('stop').disabled=true;
 }
 $('prev').onclick=()=>run(false);
 $('make').onclick=()=>run(true);
