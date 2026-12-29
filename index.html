@@ -22,10 +22,6 @@ ol{padding:0;list-style:none}
 li{display:flex;gap:6px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-bottom:6px}
 li span{flex:1;overflow-wrap:anywhere}
 li button{padding:4px 10px}
-section{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 12px;margin:14px 0}
-h2{font-size:1.1rem;margin:10px 0 0}
-textarea{width:100%;min-height:90px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
-input[type=file]{max-width:100%}
 </style></head><body><main>
 <h1>Video joiner</h1>
 <canvas id="cv" width="1280" height="720"></canvas>
@@ -40,12 +36,6 @@ input[type=file]{max-width:100%}
 <label>Length<select id="len"><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="1.5">1.5 s</option></select></label>
 <label>Shape<select id="shape"><option value="1280x720">Landscape 16:9</option><option value="720x1280">Vertical 9:16</option><option value="1080x1080">Square 1:1</option></select></label>
 </div>
-<section><h2>Voice language</h2>
-<div class="row"><label>Spoken language in new video<select id="lang"><option value="">Original voice</option><option>Sinhala</option><option>Tamil</option><option>English</option><option>German</option><option>Hindi</option><option>Arabic</option><option>French</option></select></label>
-<label>Gemini API key<input id="key" type="password" autocomplete="off"></label><button id="dub">Create voice</button></div>
-<p>Get a key from aistudio.google.com/apikey. The sound of your clips is sent to Google. The key is not saved.</p>
-<details><summary>Check the spoken words</summary><p id="words" style="white-space:pre-wrap">Nothing yet.</p></details>
-</section>
 <div class="row">
 <button id="prev">Preview</button><button id="make" class="main">Join and export</button><button id="stop" disabled>Stop</button>
 </div>
@@ -57,59 +47,6 @@ const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
 let clips=[],running=false,cancel=false,blob=null,ext='webm',ac,dest,downloads=null;
 (async()=>{try{downloads=await window.claude?.use('downloads')}catch(e){}})();
 const say=t=>$('msg').textContent=t;
-let playing=[];
-async function gemini(model,body){
-  const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':$('key').value.trim()},body:JSON.stringify(body)});
-  const j=await res.json();
-  if(!res.ok)throw new Error(j.error?.message||res.status);
-  return j.candidates?.[0]?.content?.parts||[];
-}
-const b64=blob=>new Promise(ok=>{const f=new FileReader();f.onload=()=>ok(f.result.split(',')[1]);f.readAsDataURL(blob)});
-async function clipWav(file){
-  const src=await ac.decodeAudioData(await file.arrayBuffer());
-  const off=new OfflineAudioContext(1,Math.ceil(src.duration*16000),16000),n=off.createBufferSource();
-  n.buffer=src;n.connect(off.destination);n.start();
-  const d=(await off.startRendering()).getChannelData(0),v=new DataView(new ArrayBuffer(44+d.length*2));
-  const str=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
-  str(0,'RIFF');v.setUint32(4,36+d.length*2,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,d.length*2,true);
-  d.forEach((x,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*32767,true));
-  return {data:await b64(new Blob([v])),seconds:src.duration};
-}
-$('dub').onclick=async()=>{
-  const lang=$('lang').value;
-  if(!lang)return say('Choose a language first.');
-  if(!$('key').value.trim())return say('Paste your Gemini API key first.');
-  if(!clips.length)return say('Add your videos first.');
-  ac=ac||new AudioContext();ac.resume();
-  const lock=v=>['prev','make','dub','files','lang'].forEach(i=>$(i).disabled=v);
-  lock(true);
-  try{
-    for(let i=0;i<clips.length;i++){
-      const c=clips[i];
-      if(c.dubs?.[lang])continue;
-      say('Creating '+lang+' voice for clip '+(i+1)+' of '+clips.length+'.');
-      const w=await clipWav(c.file);
-      const t=(await gemini('gemini-flash-latest',{contents:[{parts:[{inlineData:{mimeType:'audio/wav',data:w.data}},{text:'Translate the speech in this audio into '+lang+'. Keep medical terms, numbers, doses and negatives exact. It must be speakable in '+Math.floor(w.seconds-1)+' seconds. Reply with the translation only, or nothing if there is no speech.'}]}]})).map(x=>x.text||'').join('').trim();
-      let buf=null;
-      if(t){
-        const part=(await gemini('gemini-3.8-flash-tts',{contents:[{role:'user',parts:[{text:t}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{voice:'Kore'}}}})).find(x=>x.inlineData);
-        if(!part)throw new Error('No voice returned');
-        buf=await ac.decodeAudioData(Uint8Array.from(atob(part.inlineData.data),x=>x.charCodeAt(0)).buffer);
-      }
-      (c.dubs=c.dubs||{})[lang]={t,buf,seconds:w.seconds};
-    }
-    $('words').textContent=clips.map((c,i)=>(i+1)+'. '+(c.dubs[lang].t||'(no speech)')).join('\n');
-    say(lang+' voice is ready. Check the words, then Preview.');
-  }catch(e){say('Voice not created: '+e.message)}
-  lock(false);
-};
-function speak(c){
-  const d=c.dubs?.[$('lang').value];
-  if(!d?.buf)return;
-  const n=ac.createBufferSource();n.buffer=d.buf;
-  n.playbackRate.value=Math.min(1.25,Math.max(1,d.buf.duration/(d.seconds-1)));
-  n.connect(ac.destination);n.connect(dest);n.start();playing.push(n);
-}
 function list(){
   $('list').replaceChildren(...clips.map((c,i)=>{
     const li=document.createElement('li'),s=document.createElement('span');
@@ -123,7 +60,7 @@ $('files').onchange=e=>{
   for(const f of e.target.files){
     const v=document.createElement('video');v.src=URL.createObjectURL(f);v.preload='auto';v.playsInline=true;
     v.onerror=()=>say('Cannot read '+f.name+'. Remove it and try an MP4 file.');
-    clips.push({name:f.name,v,file:f});
+    clips.push({name:f.name,v});
   }
   e.target.value='';list();
 };
@@ -148,13 +85,13 @@ function frame(A,B,p,fx){
 }
 async function run(record){
   if(clips.length<2)return say('Add at least two videos first.');
-  const lang=$('lang').value;
-  if(lang&&clips.some(c=>!c.dubs?.[lang]))return say('Press Create voice first.');
   ac=ac||new AudioContext();dest=dest||ac.createMediaStreamDestination();ac.resume();
-  if(!window.vbus){window.vbus=ac.createGain();vbus.connect(ac.destination);vbus.connect(dest)}
-  vbus.gain.value=lang?0:1;
+  for(const c of clips){
+    if(!c.gain){c.gain=ac.createGain();ac.createMediaElementSource(c.v).connect(c.gain);c.gain.connect(ac.destination);c.gain.connect(dest)}
+    c.gain.gain.value=0;c.v.play().then(()=>{if(!running){c.v.pause()}}).catch(()=>{});c.v.pause();c.v.currentTime=0;
+  }
   running=true;cancel=false;list();
-  ['prev','make','files','shape','fx','len','lang','dub'].forEach(i=>$(i).disabled=true);$('stop').disabled=false;
+  ['prev','make','files','shape','fx','len'].forEach(i=>$(i).disabled=true);$('stop').disabled=false;
   let rec,chunks=[];
   try{
     await Promise.all(clips.map(c=>c.v.readyState>=2?0:new Promise((ok,no)=>{c.v.addEventListener('loadeddata',ok,{once:true});c.v.addEventListener('error',no,{once:true});c.v.load()})));
@@ -166,7 +103,7 @@ async function run(record){
       rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
     }
     say(record?'Exporting in real time. Keep this tab open and visible.':'Previewing.');
-    clips[0].gain.gain.value=1;await clips[0].v.play();speak(clips[0]);rec?.start(1000);
+    clips[0].gain.gain.value=1;await clips[0].v.play();rec?.start(1000);
     const styles=['fade','slide','wipe','zoom','black'];
     for(let i=0;i<clips.length&&!cancel;i++){
       const A=clips[i],B=clips[i+1],d=Math.min(+$('len').value,A.v.duration/3,B?B.v.duration/3:9);
@@ -177,7 +114,7 @@ async function run(record){
         const left=A.v.duration-A.v.currentTime;
         let p=0;
         if(B&&left<=d){
-          if(!started){started=true;B.v.play().catch(()=>{});speak(B)}
+          if(!started){started=true;B.v.play().catch(()=>{})}
           p=Math.min(1,1-left/d);A.gain.gain.value=1-p;B.gain.gain.value=p;
         }
         frame(A.v,started?B.v:null,p,fx);
@@ -195,8 +132,8 @@ async function run(record){
     }
     say(cancel?'Stopped.':record?'Done. Check the video below, then download it.':'Preview finished.');
   }catch(e){say('Could not play these videos. Try MP4 files, then press the button again.');if(rec&&rec.state!=='inactive')rec.stop()}
-  clips.forEach(c=>c.v.pause());playing.forEach(n=>n.stop());playing=[];running=false;list();
-  ['prev','make','files','shape','fx','len','lang','dub'].forEach(i=>$(i).disabled=false);$('stop').disabled=true;
+  clips.forEach(c=>c.v.pause());running=false;list();
+  ['prev','make','files','shape','fx','len'].forEach(i=>$(i).disabled=false);$('stop').disabled=true;
 }
 $('prev').onclick=()=>run(false);
 $('make').onclick=()=>run(true);
