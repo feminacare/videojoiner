@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Video joiner</title>
+<meta name="claude:search" content="Join short video clips into one video with transitions such as crossfade, slide, wipe and zoom. Add clips, reorder them, preview, then export and download. A video merger that runs in the browser.">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);--bg:#eef1f4;--fg:#17202a;--card:#fff;--line:#c9d1da;--acc:#0b6e69;--on:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#12181e;--fg:#e8edf2;--card:#1b232c;--line:#34404c;--acc:#4fc3b8;--on:#082321}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#12181e;--fg:#e8edf2;--card:#1b232c;--line:#34404c;--acc:#4fc3b8;--on:#082321}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:20px 16px}
+h1{margin:0 0 12px;font-size:1.6rem}
+canvas,#result{display:block;max-width:100%;max-height:60vh;margin:auto;background:#000;border-radius:8px}
+progress{width:100%;accent-color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0;align-items:end}
+label{display:grid;font-size:.85rem;gap:2px}
+button,select,.pick{font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);cursor:pointer}
+.main{background:var(--acc);color:var(--on);border-color:var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+ol{padding:0;list-style:none}
+li{display:flex;gap:6px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-bottom:6px}
+li span{flex:1;overflow-wrap:anywhere}
+li button{padding:4px 10px}
+</style></head><body><main>
+<h1>Video joiner</h1>
+<canvas id="cv" width="1280" height="720"></canvas>
+<progress id="bar" value="0" max="1" aria-label="Progress"></progress>
+<p id="msg" role="status">Add two or more clips. Your videos stay on your device.</p>
+<div class="row">
+<label class="pick">Add videos<input id="files" type="file" accept="video/*" multiple></label>
+</div>
+<ol id="list"></ol>
+<div class="row">
+<label>Transition<select id="fx"><option value="fade">Crossfade</option><option value="black">Fade through black</option><option value="slide">Slide</option><option value="wipe">Wipe</option><option value="zoom">Zoom in</option><option value="mix">Mix all</option></select></label>
+<label>Length<select id="len"><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="1.5">1.5 s</option></select></label>
+<label>Shape<select id="shape"><option value="1280x720">Landscape 16:9</option><option value="720x1280">Vertical 9:16</option><option value="1080x1080">Square 1:1</option></select></label>
+</div>
+<div class="row">
+<button id="prev">Preview</button><button id="make" class="main">Join and export</button><button id="stop" disabled>Stop</button>
+</div>
+<video id="result" controls playsinline hidden></video>
+<div class="row"><button id="save" class="main" hidden>Download video</button></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
+let clips=[],running=false,cancel=false,blob=null,ext='webm',ac,dest,downloads=null;
+(async()=>{try{downloads=await window.claude?.use('downloads')}catch(e){}})();
+const say=t=>$('msg').textContent=t;
+function list(){
+  $('list').replaceChildren(...clips.map((c,i)=>{
+    const li=document.createElement('li'),s=document.createElement('span');
+    s.textContent=(i+1)+'. '+c.name;li.append(s);
+    [['↑','Move up',-1],['↓','Move down',1],['✕','Remove',0]].forEach(([t,a,d])=>{
+      const b=document.createElement('button');b.textContent=t;b.ariaLabel=a;b.disabled=running;
+      b.onclick=()=>{const [x]=clips.splice(i,1);if(d)clips.splice(Math.max(0,i+d),0,x);list()};li.append(b)});
+    return li}));
+}
+$('files').onchange=e=>{
+  for(const f of e.target.files){
+    const v=document.createElement('video');v.src=URL.createObjectURL(f);v.preload='auto';v.playsInline=true;
+    v.onerror=()=>say('Cannot read '+f.name+'. Remove it and try an MP4 file.');
+    clips.push({name:f.name,v});
+  }
+  e.target.value='';list();
+};
+$('shape').onchange=e=>{[cv.width,cv.height]=e.target.value.split('x').map(Number)};
+function draw(v,{a=1,dx=0,s=1,clip=1}={}){
+  const W=cv.width,H=cv.height,k=Math.min(W/v.videoWidth,H/v.videoHeight)*s;
+  if(!k||!isFinite(k))return;
+  const w=v.videoWidth*k,h=v.videoHeight*k;
+  g.save();g.globalAlpha=a;g.beginPath();g.rect(0,0,W*clip,H);g.clip();
+  g.fillStyle='#000';g.fillRect(dx,0,W,H);
+  g.drawImage(v,(W-w)/2+dx,(H-h)/2,w,h);g.restore();
+}
+function frame(A,B,p,fx){
+  g.fillStyle='#000';g.fillRect(0,0,cv.width,cv.height);
+  if(!B)return draw(A);
+  if(fx==='black'){p<.5?draw(A,{a:1-2*p}):draw(B,{a:2*p-1});return}
+  if(fx==='slide'){draw(A,{dx:-cv.width*p});draw(B,{dx:cv.width*(1-p)});return}
+  draw(A);
+  if(fx==='wipe')draw(B,{clip:p});
+  else if(fx==='zoom')draw(B,{a:p,s:.6+.4*p});
+  else draw(B,{a:p});
+}
+async function run(record){
+  if(clips.length<2)return say('Add at least two videos first.');
+  ac=ac||new AudioContext();dest=dest||ac.createMediaStreamDestination();ac.resume();
+  for(const c of clips){
+    if(!c.gain){c.gain=ac.createGain();ac.createMediaElementSource(c.v).connect(c.gain);c.gain.connect(ac.destination);c.gain.connect(dest)}
+    c.gain.gain.value=0;c.v.play().then(()=>{if(!running){c.v.pause()}}).catch(()=>{});c.v.pause();c.v.currentTime=0;
+  }
+  running=true;cancel=false;list();
+  ['prev','make','files','shape','fx','len'].forEach(i=>$(i).disabled=true);$('stop').disabled=false;
+  let rec,chunks=[];
+  try{
+    await Promise.all(clips.map(c=>c.v.readyState>=2?0:new Promise((ok,no)=>{c.v.addEventListener('loadeddata',ok,{once:true});c.v.addEventListener('error',no,{once:true});c.v.load()})));
+    if(record){
+      const type=['video/mp4;codecs=avc1.42E01F,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+      ext=type.includes('mp4')?'mp4':'webm';
+      const stream=new MediaStream([...cv.captureStream(30).getVideoTracks(),...dest.stream.getAudioTracks()]);
+      rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:6e6});
+      rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+    }
+    say(record?'Exporting in real time. Keep this tab open and visible.':'Previewing.');
+    clips[0].gain.gain.value=1;await clips[0].v.play();rec?.start(1000);
+    const styles=['fade','slide','wipe','zoom','black'];
+    for(let i=0;i<clips.length&&!cancel;i++){
+      const A=clips[i],B=clips[i+1],d=Math.min(+$('len').value,A.v.duration/3,B?B.v.duration/3:9);
+      const fx=$('fx').value==='mix'?styles[i%5]:$('fx').value;
+      let started=false;
+      await new Promise(done=>{(function tick(){
+        if(cancel||A.v.ended)return done();
+        const left=A.v.duration-A.v.currentTime;
+        let p=0;
+        if(B&&left<=d){
+          if(!started){started=true;B.v.play().catch(()=>{})}
+          p=Math.min(1,1-left/d);A.gain.gain.value=1-p;B.gain.gain.value=p;
+        }
+        frame(A.v,started?B.v:null,p,fx);
+        $('bar').value=(i+A.v.currentTime/A.v.duration)/clips.length;
+        requestAnimationFrame(tick)})()});
+      A.v.pause();A.gain.gain.value=0;
+      if(B&&!cancel){B.gain.gain.value=1;if(B.v.paused)await B.v.play()}
+    }
+    if(rec){
+      await new Promise(ok=>{rec.onstop=ok;rec.stop()});
+      if(!cancel){
+        blob=new Blob(chunks,{type:'video/'+ext});
+        const r=$('result');r.src=URL.createObjectURL(blob);r.hidden=false;$('save').hidden=false;
+      }
+    }
+    say(cancel?'Stopped.':record?'Done. Check the video below, then download it.':'Preview finished.');
+  }catch(e){say('Could not play these videos. Try MP4 files, then press the button again.');if(rec&&rec.state!=='inactive')rec.stop()}
+  clips.forEach(c=>c.v.pause());running=false;list();
+  ['prev','make','files','shape','fx','len'].forEach(i=>$(i).disabled=false);$('stop').disabled=true;
+}
+$('prev').onclick=()=>run(false);
+$('make').onclick=()=>run(true);
+$('stop').onclick=()=>cancel=true;
+$('save').onclick=async()=>{
+  if(!downloads){const a=document.createElement('a');a.href=$('result').src;a.download='joined-video.'+ext;document.body.append(a);a.click();a.remove();return say('Download started.')}
+  try{await downloads.save({filename:'joined-video.'+ext,data:blob});say('Saved.')}
+  catch(e){say('Not saved ('+e.code+'). Press Download to try again.')}
+};
+</script></body></html>
